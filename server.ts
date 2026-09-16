@@ -76,6 +76,7 @@ app.delete("/friends/:friendId", authMiddleware, removeFriend);
 app.post("/share", authMiddleware, shareNote);
 
 app.post("/notes", addnote);
+app.post("/api/notes", addnote);
 app.get("/notes/:userID", getnote);
 app.delete("/notes/:id", deletenote);
 app.put("/notes/:id", updatenote);

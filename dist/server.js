@@ -1,0 +1,64 @@
+"use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+// ...existing code...
+const express_1 = __importDefault(require("express"));
+const cors_1 = __importDefault(require("cors"));
+const dotenv_1 = __importDefault(require("dotenv"));
+const client_1 = require("@prisma/client");
+const play_msc_1 = require("./controllers/play-msc");
+const share_1 = require("./controllers/share");
+const noteCtrl_1 = require("./controllers/noteCtrl");
+const authCtrl_1 = require("./controllers/authCtrl");
+const userCtrl_1 = require("./controllers/userCtrl");
+dotenv_1.default.config();
+const app = (0, express_1.default)();
+const prisma = new client_1.PrismaClient();
+const JWT_SECRET = process.env.JWT_SECRET;
+const FRONTEND_URL = process.env.FRONTEND_URL;
+const allowedOrigins = [
+    "https://mynotesapp11.vercel.app",
+    "https://react-kappa-pink.vercel.app",
+    "http://myapp11.ddns.net",
+    "http://192.168.1.77"
+    // for local dev
+];
+app.use((0, cors_1.default)({
+    origin: allowedOrigins,
+    methods: ["GET", "POST", "PUT", "DELETE"],
+    credentials: true
+}));
+app.use(express_1.default.json());
+app.get("/", (req, res) => {
+    res.send("✅ API is running successfully!");
+});
+// POST /signup
+app.post("/signup", userCtrl_1.signup);
+// POST /verify-signup
+app.post("/verify-signup", authCtrl_1.vrfsingnup);
+// POST /login -> generate login code and return tempToken when 2FA required
+app.post("/login", userCtrl_1.login);
+// POST /verify-login -> validate code + tempToken and return final auth token
+app.post("/verify-login", authCtrl_1.vrflogin);
+// Notes and auth routes (controllers)
+app.post("/auth/forgot-password", authCtrl_1.forgotPassword);
+app.post("/auth/reset-password", authCtrl_1.resetPassword);
+app.get("/search", share_1.authMiddleware, share_1.searchUsers);
+app.post("/friends/request", share_1.authMiddleware, share_1.sendFriendRequest);
+app.post("/friends/accept", share_1.authMiddleware, share_1.acceptFriendRequest);
+app.get("/friends", share_1.authMiddleware, share_1.getFriends);
+app.delete("/friends/:friendId", share_1.authMiddleware, share_1.removeFriend);
+app.post("/share", share_1.authMiddleware, share_1.shareNote);
+app.post("/notes", noteCtrl_1.addNote);
+app.post("/api/notes", noteCtrl_1.addNote);
+app.get("/notes/:userID", noteCtrl_1.getNotes);
+app.delete("/notes/:id", noteCtrl_1.deleteNote);
+app.put("/notes/:id", noteCtrl_1.updateNote);
+app.get("/notes/note/:id", noteCtrl_1.getNoteById);
+app.get("/api/audio", play_msc_1.GetAllMusic);
+app.get("/api/audio/:id/cover", play_msc_1.GetCoverById);
+app.get("/api/audio/:id", play_msc_1.GetMusicById);
+const PORT = Number(process.env.PORT || 5000);
+app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
