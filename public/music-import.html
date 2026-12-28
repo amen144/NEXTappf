@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Music import</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: #10131b;
+        color: #f3f5fa;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; min-height: 100vh; background: radial-gradient(ellipse at top, #252b3e, #10131b 55%); }
+      main { width: min(100% - 32px, 940px); margin: 0 auto; padding: 64px 0; }
+      .eyebrow { color: #a9b5ff; font-size: 12px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; }
+      h1 { margin: 10px 0 8px; font-size: clamp(32px, 5vw, 46px); letter-spacing: -.04em; }
+      .intro { max-width: 620px; color: #aab1c2; line-height: 1.65; }
+      .panel { margin-top: 30px; border: 1px solid #30364a; border-radius: 18px; background: #191e2be8; box-shadow: 0 24px 80px #0005; overflow: hidden; }
+      .picker { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 22px; border-bottom: 1px solid #30364a; }
+      input[type=file], input[type=password] { min-width: 0; flex: 1; color: #aab1c2; }
+      input[type=password] { padding: 11px; border: 1px solid #424a61; border-radius: 9px; background: #202638; }
+      button { border: 0; border-radius: 10px; padding: 12px 18px; color: #111522; background: #b6c0ff; font: inherit; font-weight: 700; cursor: pointer; }
+      button:hover:not(:disabled) { background: #d0d6ff; }
+      button:disabled { opacity: .45; cursor: not-allowed; }
+      #notice { display: none; padding: 14px 22px; color: #d4dcff; background: #232a40; line-height: 1.5; }
+      #notice.error { color: #ffc1c1; background: #3a2229; }
+      #tracks:empty { display: none; }
+      .track { display: grid; grid-template-columns: minmax(0, 1fr) repeat(2, minmax(130px, 175px)) 118px; align-items: center; gap: 14px; padding: 17px 22px; border-bottom: 1px solid #2a3041; }
+      .track:last-child { border-bottom: 0; }
+      .track-name { overflow-wrap: anywhere; font-weight: 650; }
+      .track-meta { margin-top: 5px; color: #929bb0; font-size: 13px; overflow-wrap: anywhere; }
+      select { width: 100%; padding: 10px; border: 1px solid #424a61; border-radius: 9px; color: #f3f5fa; background: #202638; font: inherit; }
+      .status { color: #aab1c2; font-size: 13px; text-align: right; }
+      .status.duplicate { color: #ffd48a; }
+      .status.linked { color: #9ce5bd; }
+      .status.imported { color: #9ce5bd; }
+      .status.failed { color: #ff9a9a; }
+      .footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; padding: 18px 22px; border-top: 1px solid #30364a; }
+      #summary { color: #aab1c2; font-size: 14px; }
+      @media (max-width: 650px) {
+        main { padding: 38px 0; }
+        .track { grid-template-columns: 1fr auto; gap: 12px; padding: 16px; }
+        .track select:nth-of-type(1) { grid-column: 1; grid-row: 2; }
+        .track select:nth-of-type(2) { grid-column: 1; grid-row: 3; }
+        .status { grid-column: 2; grid-row: 1; }
+        .picker { padding: 16px; }
+        .footer { padding: 16px; }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="eyebrow">Library tool</div>
+      <h1>Import music</h1>
+      <p class="intro">Enter your account token, scan audio files for existing tracks, choose a genre and language for each one, then add them to your playlist.</p>
+      <section class="panel" aria-label="Music import">
+        <div class="picker">
+          <input id="auth-token" type="password" autocomplete="off" placeholder="Bearer token" aria-label="Authentication token">
+          <input id="audio-files" type="file" accept=".mp3,.wav,.m4a,.aac,.flac,.ogg,.opus,.wma,.aiff,.aif" multiple>
+          <button id="scan" type="button">Scan selected files</button>
+        </div>
+        <div id="notice" role="status" aria-live="polite"></div>
+        <div id="tracks"></div>
+        <div class="footer">
+          <span id="summary">Choose audio files to begin. Up to 20 files, 50 MB each.</span>
+          <button id="import" type="button" disabled>Add new tracks</button>
+        </div>
+      </section>
+    </main>
+    <script>
+      const genres = ["Pop", "Rock", "Hip-Hop / Rap", "R&B / Soul", "Electronic", "Jazz", "Classical", "Country", "Reggae", "Latin", "Metal", "Folk", "Other"];
+      const languages = ["English", "Spanish", "French", "Hindi", "Arabic", "Portuguese", "Japanese", "Korean", "Chinese", "German", "Italian", "Other", "Instrumental"];
+      const input = document.getElementById("audio-files");
+      const authToken = document.getElementById("auth-token");
+      const scanButton = document.getElementById("scan");
+      const importButton = document.getElementById("import");
+      const notice = document.getElementById("notice");
+      const tracksElement = document.getElementById("tracks");
+      const summary = document.getElementById("summary");
+      let tracks = [];
+
+      function showNotice(message, isError = false) {
+        notice.textContent = message;
+        notice.className = isError ? "error" : "";
+        notice.style.display = "block";
+      }
+
+      function updateImportButton() {
+        const allSelectionsChosen = tracks.length > 0 && tracks.every(track => track.genre && track.language);
+        const newCount = tracks.filter(track => !track.alreadyInPlaylist).length;
+        importButton.disabled = !allSelectionsChosen || newCount === 0;
+        importButton.textContent = `Add ${newCount} new track${newCount === 1 ? "" : "s"}`;
+      }
+
+      function renderTracks() {
+        tracksElement.replaceChildren();
+        tracks.forEach((track, index) => {
+          const row = document.createElement("div");
+          row.className = "track";
+          const identity = document.createElement("div");
+          const title = document.createElement("div");
+          title.className = "track-name";
+          title.textContent = track.title || track.filename;
+          identity.append(title);
+          const details = [track.artist, track.title && track.title !== track.filename ? track.filename : ""].filter(Boolean).join(" · ");
+          if (details) {
+            const meta = document.createElement("div");
+            meta.className = "track-meta";
+            meta.textContent = details;
+            identity.append(meta);
+          }
+          const select = document.createElement("select");
+          select.setAttribute("aria-label", `Genre for ${track.filename}`);
+          select.title = "Genre";
+          const placeholder = document.createElement("option");
+          placeholder.value = "";
+          placeholder.textContent = "Choose genre…";
+          select.append(placeholder);
+          genres.forEach(genre => {
+            const option = document.createElement("option");
+            option.value = genre;
+            option.textContent = genre;
+            select.append(option);
+          });
+          select.value = track.genre;
+          select.addEventListener("change", () => {
+            tracks[index].genre = select.value;
+            updateImportButton();
+          });
+          const languageSelect = document.createElement("select");
+          languageSelect.setAttribute("aria-label", `Language for ${track.filename}`);
+          languageSelect.title = "Language";
+          const languagePlaceholder = document.createElement("option");
+          languagePlaceholder.value = "";
+          languagePlaceholder.textContent = "Choose language…";
+          languageSelect.append(languagePlaceholder);
+          languages.forEach(language => {
+            const option = document.createElement("option");
+            option.value = language;
+            option.textContent = language;
+            languageSelect.append(option);
+          });
+          languageSelect.value = track.language;
+          languageSelect.addEventListener("change", () => {
+            tracks[index].language = languageSelect.value;
+            updateImportButton();
+          });
+          const status = document.createElement("div");
+          status.className = `status ${track.status || (track.alreadyInPlaylist ? "duplicate" : "")}`;
+          status.textContent = track.status === "duplicate" ? "Already in your playlist" :
+            track.status === "linked" ? "Added to your playlist" :
+            track.status === "imported" ? "Added" :
+            track.status === "failed" ? `Failed: ${track.error}` : "New track";
+          if (!track.status && track.alreadyInPlaylist) status.textContent = "Already in your playlist";
+          else if (!track.status && track.exists) status.textContent = "In library · add to playlist";
+          row.append(identity, select, languageSelect, status);
+          tracksElement.append(row);
+        });
+        updateImportButton();
+      }
+
+      function selectedFiles() {
+        return Array.from(input.files || []);
+      }
+
+      async function sendFiles(url, files, extra = {}) {
+        const body = new FormData();
+        files.forEach(file => body.append("files", file));
+        Object.entries(extra).forEach(([key, value]) => body.append(key, value));
+        const headers = authToken.value ? { Authorization: `Bearer ${authToken.value}` } : {};
+        const response = await fetch(url, { method: "POST", headers, body });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "The request failed.");
+        return result;
+      }
+
+      input.addEventListener("change", () => {
+        tracks = [];
+        tracksElement.replaceChildren();
+        notice.style.display = "none";
+        summary.textContent = `${selectedFiles().length} file(s) selected`;
+        updateImportButton();
+      });
+
+      scanButton.addEventListener("click", async () => {
+        const files = selectedFiles();
+        if (!files.length) {
+          showNotice("Choose one or more audio files first.", true);
+          return;
+        }
+        scanButton.disabled = true;
+        importButton.disabled = true;
+        scanButton.textContent = "Scanning…";
+        try {
+          const result = await sendFiles("/api/audio/import/scan", files);
+          tracks = result.files.map(file => ({ ...file, genre: "", status: file.alreadyInPlaylist ? "duplicate" : "" }));
+          renderTracks();
+          const ownedCount = tracks.filter(track => track.alreadyInPlaylist).length;
+          const sharedCount = tracks.filter(track => track.exists && !track.alreadyInPlaylist).length;
+          summary.textContent = `${tracks.length} scanned · ${ownedCount} already in your playlist · ${sharedCount} existing tracks can be added`;
+          showNotice("Choose a genre and language for each track. Existing tracks will be linked to your playlist.");
+        } catch (error) {
+          showNotice(error.message, true);
+        } finally {
+          scanButton.disabled = false;
+          scanButton.textContent = "Scan selected files";
+        }
+      });
+
+      importButton.addEventListener("click", async () => {
+        const files = selectedFiles();
+        const genresByTrack = tracks.map(track => track.genre);
+        const languagesByTrack = tracks.map(track => track.language);
+        if (files.length !== tracks.length || tracks.some(track => !track.genre || !track.language)) {
+          showNotice("Rescan the selected files and choose a genre and language for every track.", true);
+          return;
+        }
+        scanButton.disabled = true;
+        importButton.disabled = true;
+        importButton.textContent = "Adding tracks…";
+        try {
+          const result = await sendFiles("/api/audio/import", files, {
+            genres: JSON.stringify(genresByTrack),
+            languages: JSON.stringify(languagesByTrack)
+          });
+          tracks = tracks.map((track, index) => {
+            const outcome = result.results[index];
+            return outcome && outcome.filename === track.filename
+              ? { ...track, status: outcome.status, error: outcome.error || "" }
+              : track;
+          });
+          renderTracks();
+          summary.textContent = `${result.imported} imported · ${result.linked} added from the shared library · ${result.duplicates} already in your playlist · ${result.failed} failed`;
+          showNotice(result.failed ? "Some tracks could not be added; see their row for details." : "Import complete.");
+        } catch (error) {
+          showNotice(error.message, true);
+        } finally {
+          scanButton.disabled = false;
+          updateImportButton();
+        }
+      });
+    </script>
+  </body>
+</html>

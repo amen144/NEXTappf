@@ -12,38 +12,54 @@ datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
 }
-model users {
-  id                   Int      @id @default(autoincrement())
-  name                 String
-  email                String   @unique
-  password             String
-  notes                post[]
-  friendIds           Int[]    @default([])  // Array of friend user IDs
-  isVerified           Boolean  @default(false)
-  verificationCode     String?
-  verificationExpires  DateTime?
-  loginCode            String?
-  loginCodeExpires     DateTime?
-  resetToken           String?
-  resetTokenExpiry     DateTime?
-}
 
+model users {
+  id                  Int         @id @default(autoincrement())
+  name                String
+  email               String      @unique
+  password            String
+  notes               post[]
+  playlistEntries     AudioUser[]
+  friendIds           Int[]       @default([]) // Array of friend user IDs
+  isVerified          Boolean     @default(false)
+  verificationCode    String?
+  verificationExpires DateTime?
+  loginCode           String?
+  loginCodeExpires    DateTime?
+  resetToken          String?
+  resetTokenExpiry    DateTime?
+}
 
 model post {
-  id           Int     @id @default(autoincrement())
-  title        String
-  content      String
-  userID       Int
-  users        users   @relation(fields: [userID], references: [id], onDelete: Cascade)
-  sharedWith   Int[]   @default([])  // Array of user IDs this note is shared with
+  id         Int    @id @default(autoincrement())
+  title      String
+  content    String
+  userID     Int
+  users      users  @relation(fields: [userID], references: [id], onDelete: Cascade)
+  sharedWith Int[]  @default([]) // Array of user IDs this note is shared with
 }
+
 model Audio {
-  id         Int      @id @default(autoincrement())
-  filename   String
-  mimeType   String   @default("audio/mpeg")
-  data       Bytes
-  hash       String   @unique
-  coverImage Bytes?
-  coverMime  String?
-  createdAt  DateTime @default(now())
+  id              Int         @id @default(autoincrement())
+  filename        String
+  mimeType        String      @default("audio/mpeg")
+  data            Bytes
+  hash            String      @unique
+  genre           String      @default("Other")
+  language        String      @default("Unknown")
+  coverImage      Bytes?
+  coverMime       String?
+  createdAt       DateTime    @default(now())
+  playlistEntries AudioUser[]
+}
+
+model AudioUser {
+  userId  Int
+  audioId Int
+  addedAt DateTime @default(now())
+  user    users    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  audio   Audio    @relation(fields: [audioId], references: [id], onDelete: Cascade)
+
+  @@id([userId, audioId])
+  @@index([audioId])
 }

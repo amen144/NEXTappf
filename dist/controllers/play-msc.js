@@ -50,13 +50,20 @@ const GetMusicById = async (req, res) => {
     }
 };
 exports.GetMusicById = GetMusicById;
-const GetAllMusic = async (_req, res) => {
+const GetAllMusic = async (req, res) => {
+    if (!req.userId) {
+        res.status(401).json({ error: "Unauthorized" });
+        return;
+    }
     try {
         const songs = await prisma.audio.findMany({
+            where: { playlistEntries: { some: { userId: req.userId } } },
             select: {
                 id: true,
                 filename: true,
                 mimeType: true,
+                genre: true,
+                language: true,
                 createdAt: true,
                 coverMime: true, // tells the frontend whether a cover exists
             },

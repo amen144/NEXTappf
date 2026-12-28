@@ -5,7 +5,9 @@
  * Audio table as its own row (binary data stored as BYTEA via Prisma Bytes).
  *
  * Usage:
- *   npx tsx utils/music-pl.ts
+ *   $env:IMPORT_USER_ID=123; npx tsx utils/music-pl.ts
+ *
+ * IMPORT_USER_ID must be an existing user ID.
  *
  * Optional:
  *   IMPORT_CONCURRENCY=4 npx tsx utils/music-pl.ts
@@ -118,6 +120,20 @@ function isUniqueConstraintError(err: unknown): boolean {
 
 async function main() {
   const startTime = Date.now();
+  const userId = Number(process.env.IMPORT_USER_ID);
+
+  if (!Number.isSafeInteger(userId) || userId <= 0) {
+    console.error("Set IMPORT_USER_ID to the user ID that owns this playlist.");
+    process.exit(1);
+    return;
+  }
+
+  const user = await prisma.users.findUnique({ where: { id: userId }, select: { id: true } });
+  if (!user) {
+    console.error(`User not found: ${userId}`);
+    process.exit(1);
+    return;
+  }
 
   if (!fs.existsSync(MUSIC_DIR)) {
     console.error(`Music folder not found: ${MUSIC_DIR}`);
@@ -137,6 +153,7 @@ async function main() {
   }
 
   let imported = 0;
+  let linked = 0;
   let skipped = 0;
   let failed = 0;
   let processedCount = 0;
@@ -146,10 +163,11 @@ async function main() {
     const filename = path.basename(filePath);
     processedCount++;
     const displayIndex = processedCount;
+    let hash: string | undefined;
 
     try {
       // 1. Hash the file (streamed, low memory) to check for duplicates
-      const hash = await computeFileHash(filePath);
+      hash = await computeFileHash(filePath);
 
       const existing = await prisma.audio.findUnique({
         where: { hash },
@@ -157,8 +175,17 @@ async function main() {
       });
 
       if (existing) {
-        skipped++;
-        console.log(`[${displayIndex}/${total}] ${filename} - skipped (duplicate)`);
+        const association = await prisma.audioUser.createMany({
+          data: { userId, audioId: existing.id },
+          skipDuplicates: true,
+        });
+        if (association.count > 0) {
+          linked++;
+          console.log(`[${displayIndex}/${total}] ${filename} - linked existing track`);
+        } else {
+          skipped++;
+          console.log(`[${displayIndex}/${total}] ${filename} - already in playlist`);
+        }
         return;
       }
 
@@ -175,6 +202,7 @@ async function main() {
           hash,
           coverImage: cover?.data,
           coverMime: cover?.mime,
+          playlistEntries: { create: { userId } },
         },
       });
 
@@ -184,8 +212,27 @@ async function main() {
       // Handle a race where two files hash the same and both pass the
       // findUnique check before either insert completes.
       if (isUniqueConstraintError(err)) {
-        skipped++;
-        console.log(`[${displayIndex}/${total}] ${filename} - skipped (duplicate)`);
+        if (!hash) {
+          throw err;
+        }
+        const existing = await prisma.audio.findUnique({
+          where: { hash },
+          select: { id: true },
+        });
+        if (!existing) {
+          throw err;
+        }
+        const association = await prisma.audioUser.createMany({
+          data: { userId, audioId: existing.id },
+          skipDuplicates: true,
+        });
+        if (association.count > 0) {
+          linked++;
+          console.log(`[${displayIndex}/${total}] ${filename} - linked existing track`);
+        } else {
+          skipped++;
+          console.log(`[${displayIndex}/${total}] ${filename} - already in playlist`);
+        }
         return;
       }
 
@@ -202,7 +249,8 @@ async function main() {
   console.log("\n----- Import summary -----");
   console.log(`Total files found:      ${total}`);
   console.log(`Successfully imported:  ${imported}`);
-  console.log(`Skipped duplicates:     ${skipped}`);
+  console.log(`Linked existing tracks: ${linked}`);
+  console.log(`Already in playlist:    ${skipped}`);
   console.log(`Failed:                 ${failed}`);
   console.log(`Total time:             ${durationSec}s`);
 

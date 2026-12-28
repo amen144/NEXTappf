@@ -61,13 +61,21 @@ export const GetMusicById=async (req: Request, res: Response) => {
     console.error(err);
     res.status(500).json({ error: "Failed to stream song" });
   }}
-export const GetAllMusic= async (_req: Request, res: Response) => {
+export const GetAllMusic= async (req: Request, res: Response) => {
+  if (!req.userId) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+
   try {
     const songs = await prisma.audio.findMany({
+      where: { playlistEntries: { some: { userId: req.userId } } },
       select: {
         id: true,
         filename: true,
         mimeType: true,
+        genre: true,
+        language: true,
         createdAt: true,
         coverMime: true, // tells the frontend whether a cover exists
       },

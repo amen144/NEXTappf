@@ -4,6 +4,8 @@ import cors from "cors";
 import dotenv from "dotenv";
 import { PrismaClient } from "@prisma/client";
 import { GetMusicById , GetAllMusic ,GetCoverById} from "./controllers/play-msc";
+import { importAudioFiles, scanAudioFiles } from "./controllers/music-import";
+import * as path from "path";
 import {
   authMiddleware,
   searchUsers,
@@ -35,7 +37,8 @@ const allowedOrigins = [
   "https://mynotesapp11.vercel.app" ,   
   "https://react-kappa-pink.vercel.app",
   "http://myapp11.ddns.net",
-  "http://192.168.1.77"
+  "http://192.168.1.77",
+  "myapp11notes.netlify.app"
   // for local dev
 ];
 
@@ -81,8 +84,15 @@ app.get("/notes/:userID", getnote);
 app.delete("/notes/:id", deletenote);
 app.put("/notes/:id", updatenote);
 app.get("/notes/note/:id", getNoteById);
-app.get("/api/audio", GetAllMusic);
+
+
+app.get("/api/audio", authMiddleware, GetAllMusic);
+app.post("/api/audio/import/scan", authMiddleware, scanAudioFiles);
+app.post("/api/audio/import", authMiddleware, importAudioFiles);
 app.get("/api/audio/:id/cover",GetCoverById);
 app.get("/api/audio/:id",GetMusicById);
+app.get("/music-import", (_req, res) => {
+  res.sendFile(path.resolve(process.cwd(), "public", "music-import.html"));
+});
 const PORT = Number(process.env.PORT || 5000);
 app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
