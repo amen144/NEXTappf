@@ -43,6 +43,7 @@ const dotenv_1 = __importDefault(require("dotenv"));
 const client_1 = require("@prisma/client");
 const play_msc_1 = require("./controllers/play-msc");
 const music_import_1 = require("./controllers/music-import");
+const music_chunk_import_1 = require("./controllers/music-chunk-import");
 const path = __importStar(require("path"));
 const share_1 = require("./controllers/share");
 const noteCtrl_1 = require("./controllers/noteCtrl");
@@ -54,12 +55,14 @@ const prisma = new client_1.PrismaClient();
 const JWT_SECRET = process.env.JWT_SECRET;
 const FRONTEND_URL = process.env.FRONTEND_URL;
 const allowedOrigins = [
+    ...(FRONTEND_URL ? [FRONTEND_URL] : []),
     "https://mynotesapp11.vercel.app",
     "https://react-kappa-pink.vercel.app",
     "http://myapp11.ddns.net",
     "http://192.168.1.77",
-    "myapp11notes.netlify.app"
-    // for local dev
+    "https://myapp11notes.netlify.app",
+    "http://localhost",
+    "http://127.0.0.1",
 ];
 app.use((0, cors_1.default)({
     origin: allowedOrigins,
@@ -96,6 +99,10 @@ app.get("/notes/note/:id", noteCtrl_1.getNoteById);
 app.get("/api/audio", share_1.authMiddleware, play_msc_1.GetAllMusic);
 app.post("/api/audio/import/scan", share_1.authMiddleware, music_import_1.scanAudioFiles);
 app.post("/api/audio/import", share_1.authMiddleware, music_import_1.importAudioFiles);
+app.post("/api/audio/import/chunk", share_1.authMiddleware, music_chunk_import_1.receiveAudioChunk);
+app.post("/api/audio/import/scan-complete", share_1.authMiddleware, music_chunk_import_1.scanChunkedAudioFiles);
+app.post("/api/audio/import/import-complete", share_1.authMiddleware, music_chunk_import_1.importChunkedAudioFiles);
+app.post("/api/audio/import/cancel", share_1.authMiddleware, music_chunk_import_1.cancelChunkedAudioUploads);
 app.get("/api/audio/:id/cover", play_msc_1.GetCoverById);
 app.get("/api/audio/:id", play_msc_1.GetMusicById);
 app.get("/music-import", (_req, res) => {

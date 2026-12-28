@@ -1,6 +1,9 @@
 import { Request, Response } from "express";
 import { PrismaClient } from "@prisma/client";
 import jwt from "jsonwebtoken";
+import * as dotenv from "dotenv";
+
+dotenv.config();
 
 declare global {
   namespace Express {
@@ -11,7 +14,7 @@ declare global {
 }
 
 const prisma = new PrismaClient();
-const JWT_SECRET = process.env.JWT_SECRET || "change_me";
+const JWT_SECRET = process.env.JWT_SECRET || "change_this_secret";
 
 // Export middleware
 export const authMiddleware = (req: any, res: any, next: any) => {

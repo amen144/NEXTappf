@@ -6,7 +6,6 @@ import * as dotenv from "dotenv";
 
 dotenv.config();
 
-
 // Get all notes (optionally filtered by userID)
 export const getNotes = async (req: Request, res: Response):Promise<any>=> {
 

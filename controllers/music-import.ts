@@ -14,6 +14,7 @@ const genres = [
   "Rock",
   "Hip-Hop / Rap",
   "R&B / Soul",
+  "EDM","Techno",
   "Electronic",
   "Jazz",
   "Classical",
@@ -28,7 +29,6 @@ const languages = [
   "English",
   "Spanish",
   "French",
-  "Hindi",
   "Arabic",
   "Portuguese",
   "Japanese",
@@ -68,7 +68,33 @@ const audioUpload = multer({
 
 type UploadedAudio = Express.Multer.File;
 
-function isGenre(value: unknown): value is (typeof genres)[number] {
+export interface AudioFileData {
+  filename: string;
+  mimeType: string;
+  buffer: Buffer;
+}
+
+export interface AudioImportTrack extends AudioFileData {
+  genre: (typeof genres)[number];
+  language: (typeof languages)[number];
+}
+
+export interface AudioImportResult {
+  filename: string;
+  status: "imported" | "linked" | "duplicate" | "failed";
+  error?: string;
+}
+
+export interface AudioScanResult {
+  filename: string;
+  hash: string;
+  exists: boolean;
+  alreadyInPlaylist: boolean;
+  title: string | null;
+  artist: string | null;
+}
+
+export function isGenre(value: unknown): value is (typeof genres)[number] {
   return (
     typeof value === "string" &&
     genres.some((genre) => genre === value)
@@ -79,7 +105,7 @@ function isGenreList(value: unknown): value is (typeof genres)[number][] {
   return Array.isArray(value) && value.every(isGenre);
 }
 
-function isLanguage(value: unknown): value is (typeof languages)[number] {
+export function isLanguage(value: unknown): value is (typeof languages)[number] {
   return (
     typeof value === "string" &&
     languages.some((language) => language === value)
@@ -94,12 +120,192 @@ function getUploadedFiles(req: Request): UploadedAudio[] {
   return Array.isArray(req.files) ? (req.files as UploadedAudio[]) : [];
 }
 
-function getHash(file: UploadedAudio): string {
+function getHash(file: AudioFileData): string {
   return crypto.createHash("sha256").update(file.buffer).digest("hex");
 }
 
 function getFilename(file: UploadedAudio): string {
   return path.basename(file.originalname);
+}
+
+export function getAudioMimeType(filename: string): string {
+  return mimeTypes[path.extname(filename).toLowerCase()];
+}
+
+function toAudioFileData(file: UploadedAudio): AudioFileData {
+  const filename = getFilename(file);
+  return {
+    filename,
+    mimeType: getAudioMimeType(filename),
+    buffer: file.buffer,
+  };
+}
+
+export async function scanAudioFilesForUser(
+  userId: number,
+  files: AudioFileData[]
+): Promise<AudioScanResult[]> {
+  const hashes = files.map(getHash);
+  const existing = await prisma.audio.findMany({
+    where: { hash: { in: hashes } },
+    select: {
+      hash: true,
+      playlistEntries: {
+        where: { userId },
+        select: { userId: true },
+      },
+    },
+  });
+  const existingByHash = new Map(existing.map((audio) => [audio.hash, audio]));
+  const seenHashes = new Set<string>();
+
+  return Promise.all(
+    files.map(async (file, index) => {
+      const hash = hashes[index];
+      const matchingAudio = existingByHash.get(hash);
+      const alreadyInPlaylist =
+        Boolean(matchingAudio?.playlistEntries[0]) || seenHashes.has(hash);
+      seenHashes.add(hash);
+
+      let title: string | null = null;
+      let artist: string | null = null;
+      try {
+        const metadata = await parseBuffer(file.buffer, file.mimeType);
+        title = metadata.common.title ?? null;
+        artist = metadata.common.artist ?? null;
+      } catch {
+        // Tags are optional; the filename remains available for identification.
+      }
+
+      return {
+        filename: file.filename,
+        hash,
+        exists: Boolean(matchingAudio),
+        alreadyInPlaylist,
+        title,
+        artist,
+      };
+    })
+  );
+}
+
+export async function importAudioFilesForUser(
+  userId: number,
+  tracks: AudioImportTrack[]
+): Promise<AudioImportResult[]> {
+  const seenHashes = new Set<string>();
+  const results: AudioImportResult[] = [];
+
+  for (const track of tracks) {
+    const { filename, mimeType, buffer, genre, language } = track;
+    const hash = getHash(track);
+
+    if (seenHashes.has(hash)) {
+      results.push({ filename, status: "duplicate" });
+      continue;
+    }
+    seenHashes.add(hash);
+
+    try {
+      const duplicate = await prisma.audio.findUnique({
+        where: { hash },
+        select: {
+          id: true,
+          playlistEntries: {
+            where: { userId },
+            select: { userId: true },
+          },
+        },
+      });
+      if (duplicate) {
+        if (duplicate.playlistEntries.length) {
+          results.push({ filename, status: "duplicate" });
+          continue;
+        }
+
+        await prisma.audioUser.create({
+          data: { userId, audioId: duplicate.id },
+        });
+        results.push({ filename, status: "linked" });
+        continue;
+      }
+
+      let coverImage: Buffer | undefined;
+      let coverMime: string | undefined;
+      try {
+        const metadata = await parseBuffer(buffer, mimeType, {
+          skipCovers: false,
+        });
+        const picture = metadata.common.picture?.[0];
+        if (picture) {
+          coverImage = Buffer.from(picture.data);
+          coverMime = picture.format;
+        }
+      } catch {
+        // Audio can be imported even when its optional metadata is unreadable.
+      }
+
+      await prisma.audio.create({
+        data: {
+          filename,
+          mimeType,
+          data: buffer,
+          hash,
+          genre,
+          language,
+          coverImage,
+          coverMime,
+          playlistEntries: { create: { userId } },
+        },
+      });
+      results.push({ filename, status: "imported" });
+    } catch (error) {
+      if (
+        error instanceof PrismaClientKnownRequestError &&
+        error.code === "P2002"
+      ) {
+        const existingAudio = await prisma.audio.findUnique({
+          where: { hash },
+          select: {
+            id: true,
+            playlistEntries: {
+              where: { userId },
+              select: { userId: true },
+            },
+          },
+        });
+        if (!existingAudio) {
+          throw error;
+        }
+
+        const link = await prisma.audioUser.createMany({
+          data: { userId, audioId: existingAudio.id },
+          skipDuplicates: true,
+        });
+        results.push({
+          filename,
+          status: link.count > 0 ? "linked" : "duplicate",
+        });
+        continue;
+      }
+
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`Failed to import ${filename}:`, error);
+      results.push({ filename, status: "failed", error: message });
+    }
+  }
+
+  return results;
+}
+
+export function summarizeAudioImport(results: AudioImportResult[]) {
+  return {
+    imported: results.filter((result) => result.status === "imported").length,
+    linked: results.filter((result) => result.status === "linked").length,
+    duplicates: results.filter((result) => result.status === "duplicate").length,
+    failed: results.filter((result) => result.status === "failed").length,
+    results,
+  };
 }
 
 function runWithAudioUploads(
@@ -130,49 +336,10 @@ export const scanAudioFiles = runWithAudioUploads(async (req, res) => {
     return;
   }
 
-  const hashes = files.map(getHash);
-  const existing = await prisma.audio.findMany({
-    where: { hash: { in: hashes } },
-    select: {
-      hash: true,
-      playlistEntries: {
-        where: { userId: req.userId },
-        select: { userId: true },
-      },
-    },
-  });
-  const existingByHash = new Map(existing.map((audio) => [audio.hash, audio]));
-  const seenHashes = new Set<string>();
-
-  const results = await Promise.all(
-    files.map(async (file, index) => {
-      const hash = hashes[index];
-      const matchingAudio = existingByHash.get(hash);
-      const alreadyInPlaylist =
-        Boolean(matchingAudio?.playlistEntries[0]) || seenHashes.has(hash);
-      seenHashes.add(hash);
-
-      let title: string | null = null;
-      let artist: string | null = null;
-      try {
-        const metadata = await parseBuffer(file.buffer, file.mimetype);
-        title = metadata.common.title ?? null;
-        artist = metadata.common.artist ?? null;
-      } catch {
-        // Tags are optional; the filename remains available for identification.
-      }
-
-      return {
-        filename: getFilename(file),
-        hash,
-        exists: Boolean(matchingAudio),
-        alreadyInPlaylist,
-        title,
-        artist,
-      };
-    })
+  const results = await scanAudioFilesForUser(
+    req.userId,
+    files.map(toAudioFileData)
   );
-
   res.json({ files: results });
 });
 
@@ -210,117 +377,11 @@ export const importAudioFiles = runWithAudioUploads(async (req, res) => {
     return;
   }
 
-  const seenHashes = new Set<string>();
-  const results: Array<{
-    filename: string;
-    status: "imported" | "linked" | "duplicate" | "failed";
-    error?: string;
-  }> = [];
-
-  for (const [index, file] of files.entries()) {
-    const filename = getFilename(file);
-    const hash = getHash(file);
-
-    if (seenHashes.has(hash)) {
-      results.push({ filename, status: "duplicate" });
-      continue;
-    }
-    seenHashes.add(hash);
-
-    try {
-      const duplicate = await prisma.audio.findUnique({
-        where: { hash },
-        select: {
-          id: true,
-          playlistEntries: {
-            where: { userId: req.userId },
-            select: { userId: true },
-          },
-        },
-      });
-      if (duplicate) {
-        if (duplicate.playlistEntries.length) {
-          results.push({ filename, status: "duplicate" });
-          continue;
-        }
-
-        await prisma.audioUser.create({
-          data: { userId: req.userId, audioId: duplicate.id },
-        });
-        results.push({ filename, status: "linked" });
-        continue;
-      }
-
-      let coverImage: Buffer | undefined;
-      let coverMime: string | undefined;
-      try {
-        const metadata = await parseBuffer(file.buffer, file.mimetype, {
-          skipCovers: false,
-        });
-        const picture = metadata.common.picture?.[0];
-        if (picture) {
-          coverImage = Buffer.from(picture.data);
-          coverMime = picture.format;
-        }
-      } catch {
-        // Audio can be imported even when its optional metadata is unreadable.
-      }
-
-      await prisma.audio.create({
-        data: {
-          filename,
-          mimeType: mimeTypes[path.extname(filename).toLowerCase()],
-          data: file.buffer,
-          hash,
-          genre: selectedGenres[index],
-          language: selectedLanguages[index],
-          coverImage,
-          coverMime,
-          playlistEntries: { create: { userId: req.userId } },
-        },
-      });
-      results.push({ filename, status: "imported" });
-    } catch (error) {
-      if (
-        error instanceof PrismaClientKnownRequestError &&
-        error.code === "P2002"
-      ) {
-        const existingAudio = await prisma.audio.findUnique({
-          where: { hash },
-          select: {
-            id: true,
-            playlistEntries: {
-              where: { userId: req.userId },
-              select: { userId: true },
-            },
-          },
-        });
-        if (!existingAudio) {
-          throw error;
-        }
-
-        const link = await prisma.audioUser.createMany({
-          data: { userId: req.userId, audioId: existingAudio.id },
-          skipDuplicates: true,
-        });
-        results.push({
-          filename,
-          status: link.count > 0 ? "linked" : "duplicate",
-        });
-        continue;
-      }
-
-      const message = error instanceof Error ? error.message : String(error);
-      console.error(`Failed to import ${filename}:`, error);
-      results.push({ filename, status: "failed", error: message });
-    }
-  }
-
-  res.json({
-    imported: results.filter((result) => result.status === "imported").length,
-    linked: results.filter((result) => result.status === "linked").length,
-    duplicates: results.filter((result) => result.status === "duplicate").length,
-    failed: results.filter((result) => result.status === "failed").length,
-    results,
-  });
+  const tracks: AudioImportTrack[] = files.map((file, index) => ({
+    ...toAudioFileData(file),
+    genre: selectedGenres[index],
+    language: selectedLanguages[index],
+  }));
+  const results = await importAudioFilesForUser(req.userId, tracks);
+  res.json(summarizeAudioImport(results));
 });
