@@ -103,6 +103,7 @@ app.post("/api/audio/import/chunk", share_1.authMiddleware, music_chunk_import_1
 app.post("/api/audio/import/scan-complete", share_1.authMiddleware, music_chunk_import_1.scanChunkedAudioFiles);
 app.post("/api/audio/import/import-complete", share_1.authMiddleware, music_chunk_import_1.importChunkedAudioFiles);
 app.post("/api/audio/import/cancel", share_1.authMiddleware, music_chunk_import_1.cancelChunkedAudioUploads);
+app.delete("/api/audio/:id", share_1.authMiddleware, play_msc_1.RemoveMusicFromPlaylist);
 app.get("/api/audio/:id/cover", play_msc_1.GetCoverById);
 app.get("/api/audio/:id", play_msc_1.GetMusicById);
 app.get("/music-import", (_req, res) => {

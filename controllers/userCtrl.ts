@@ -5,7 +5,7 @@ import bcrypt from 'bcryptjs';
 import  {Request,Response} from 'express';
 import jwt from 'jsonwebtoken';
 import * as dotenv from 'dotenv';
-import { sendEmail } from "../utils/mailer";
+import { MailerServiceError, sendEmail } from "../utils/mailer";
 dotenv.config();
 
 const JWT_SECRET = process.env.JWT_SECRET || "change_this_secret";
@@ -55,21 +55,55 @@ export const signup =  async (req: Request, res: Response) => {
       { expiresIn: "15m" }
     );
 
-    await sendEmail(email, "Your verification code", `
-      <h1>Dear ${name},</h1>
-      <p>Thank you for signing up. Please use the following code to verify your account:</p>
-      <h2>${code}</h2>
-      <p>This code will expire in 15 minutes.</p>
-      <p>If you did not sign up, please ignore this email.</p>
-      <br/>
-      <p>Best regards,</p>
-      <p>MyNotes Team</p>
-    `);
+    try {
+      await sendEmail(email, "Your verification code", `
+        <h1>Dear ${name},</h1>
+        <p>Thank you for signing up. Please use the following code to verify your account:</p>
+        <h2>${code}</h2>
+        <p>This code will expire in 15 minutes.</p>
+        <p>If you did not sign up, please ignore this email.</p>
+        <br/>
+        <p>Best regards,</p>
+        <p>MyNotes Team</p>
+      `);
+    } catch (error) {
+      if (!(error instanceof MailerServiceError)) {
+        throw error;
+      }
+
+      const verifiedUser = await prisma.users.update({
+        where: { id: user.id },
+        data: {
+          isVerified: true,
+          verificationCode: null,
+          verificationExpires: null,
+        },
+      });
+      const token = jwt.sign(
+        { userId: verifiedUser.id, name: verifiedUser.name },
+        JWT_SECRET,
+        { expiresIn: "7d" }
+      );
+
+      return res.status(200).json({
+        requiresVerification: false,
+        token,
+        user: {
+          id: verifiedUser.id,
+          name: verifiedUser.name,
+          email: verifiedUser.email,
+        },
+        message: "Email verification was skipped because the mailer is unavailable.",
+      });
+    }
 
     return res
       .status(200)
       .json({ requiresVerification: true, tempToken, message: "Verification code sent to email" });
   } catch (err) {
+    if (err instanceof MailerServiceError) {
+      return res.status(err.statusCode).json({ message: err.message });
+    }
     console.error(err);
     return res.status(500).json({ message: "Server error" });
   }
@@ -91,7 +125,8 @@ export const login = async (req: Request, res: Response) => {
       data: { loginCode, loginCodeExpires: loginExpires },
     });
 
-    await sendEmail(user.email, "Your login code",`
+    try {
+      await sendEmail(user.email, "Your login code",`
       <h1>Dear ${user.name},</h1>
       <h2>You have requested to log in to your account. Please use the following code to complete your login</h2>
       <p>Your login code is:</p>
@@ -101,11 +136,40 @@ export const login = async (req: Request, res: Response) => {
       <br/>
       <p>Best regards,</p>
       <p>MyNotes Team</p>
-    `,);
+      `);
+    } catch (error) {
+      if (!(error instanceof MailerServiceError)) {
+        throw error;
+      }
+
+      await prisma.users.update({
+        where: { id: user.id },
+        data: {
+          isVerified: true,
+          loginCode: null,
+          loginCodeExpires: null,
+        },
+      });
+      const token = jwt.sign(
+        { userId: user.id, name: user.name },
+        JWT_SECRET,
+        { expiresIn: "7d" }
+      );
+
+      return res.json({
+        requires2FA: false,
+        token,
+        user: { id: user.id, name: user.name, email: user.email },
+        message: "Email verification was skipped because the mailer is unavailable.",
+      });
+    }
 
     const tempToken = jwt.sign({ userId: user.id, purpose: "login" }, JWT_SECRET, { expiresIn: "10m" });
     return res.json({ requires2FA: true, tempToken, message: "Login code sent to your email" });
   } catch (err) {
+    if (err instanceof MailerServiceError) {
+      return res.status(err.statusCode).json({ message: err.message });
+    }
     console.error(err);
     return res.status(500).json({ message: "Server error" });
   }

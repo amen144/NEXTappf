@@ -37,6 +37,9 @@ const forgotPassword = async (req, res) => {
         res.json({ message: "Recovery email sent" });
     }
     catch (err) {
+        if (err instanceof mailer_1.MailerServiceError) {
+            return res.status(err.statusCode).json({ message: err.message });
+        }
         console.error(err);
         res.status(500).json({ message: "Something went wrong" });
     }

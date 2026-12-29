@@ -2,7 +2,7 @@
 import { Request, Response } from "express";
 import { PrismaClient } from "@prisma/client";
 import crypto from "crypto";
-import { sendEmail } from "../utils/mailer";
+import { MailerServiceError, sendEmail } from "../utils/mailer";
 import bcrypt from 'bcryptjs';
 import { login } from "./userCtrl";
 import jwt from "jsonwebtoken";
@@ -41,6 +41,9 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL;
 
     res.json({ message: "Recovery email sent" });
   } catch (err) {
+    if (err instanceof MailerServiceError) {
+      return res.status(err.statusCode).json({ message: err.message });
+    }
     console.error(err);
     res.status(500).json({ message: "Something went wrong" });
   }

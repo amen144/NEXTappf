@@ -1,56 +1,71 @@
-/**
- * IMPORTANT: The mailer service has been moved to a separate project.
- * 
- * To use the separate mailer service:
- * 1. Build the mailer-service: cd ../mailer-service && npm install && npm run build
- * 2. Install dependencies in main project: npm install
- * 3. Replace this file content with: export { sendEmail, transporter } from "mailer-service";
- * 4. Update imports in controllers to: import { sendEmail } from "../utils/mailer";
- * 
- * For now, this file contains the original implementation for backward compatibility.
- * See SETUP_MAILER_SERVICE.md for complete setup instructions.
- */
-
-import nodemailer from "nodemailer";
-
-// Create transporter instance
-const transporter = nodemailer.createTransport({
-  host: process.env.EMAIL_HOST || "smtp.gmail.com",
-  port: parseInt(process.env.EMAIL_PORT || "465"),
-  secure: process.env.EMAIL_SECURE !== "false",
-  auth: {
-    user: process.env.EMAIL_USER || "",
-    pass: process.env.EMAIL_PASS || "",
-  },
-  connectionTimeout: parseInt(process.env.EMAIL_CONNECTION_TIMEOUT || "15000"),
-});
-
-/**
- * Send an email using the configured transporter
- * @param to - Recipient email address
- * @param subject - Email subject
- * @param html - Email body in HTML format
- * @returns Promise that resolves when email is sent
- */
-export async function sendEmail(to: string, subject: string, html: string): Promise<void> {
-  try {
-    if (transporter) {
-      await transporter.sendMail({
-        from: process.env.EMAIL_USER || "amenjaballi08@gmail.com",
-        to,
-        subject,
-        html,
-      });
-    } else {
-      // Fallback for development/testing when transporter is not configured
-      console.log(`[EMAIL to ${to}] ${subject}\n${html}`);
-    }
-  } catch (error) {
-    console.error("Error sending email:", error);
-    throw error;
+export class MailerServiceError extends Error {
+  constructor(
+    message: string,
+    readonly statusCode: 502 | 503
+  ) {
+    super(message);
+    this.name = "MailerServiceError";
   }
 }
 
-// Export transporter for direct access if needed
-export { transporter };
+export async function sendEmail(
+  to: string,
+  subject: string,
+  html: string
+): Promise<void> {
+  if (process.env.MAILER_SERVICE_ENABLED?.trim().toLowerCase() !== "true") {
+    throw new MailerServiceError("Email service is disabled.", 503);
+  }
 
+  const serviceUrl = process.env.MAILER_SERVICE_URL?.trim();
+  const serviceToken = process.env.MAILER_SERVICE_TOKEN?.trim();
+  if (!serviceUrl || !serviceToken) {
+    throw new MailerServiceError("Email service is not configured.", 503);
+  }
+
+  let endpoint: URL;
+  try {
+    endpoint = new URL(
+      "sendemail",
+      `${serviceUrl.replace(/\/+$/, "")}/`
+    );
+  } catch {
+    throw new MailerServiceError("Email service URL is invalid.", 503);
+  }
+
+  const localHosts = new Set(["localhost", "127.0.0.1", "::1"]);
+  if (endpoint.protocol !== "https:" && !localHosts.has(endpoint.hostname)) {
+    throw new MailerServiceError(
+      "Email service URL must use HTTPS outside localhost.",
+      503
+    );
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${serviceToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ to, subject, html }),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      throw new MailerServiceError(
+        `Email service returned HTTP ${response.status}.`,
+        502
+      );
+    }
+  } catch (error) {
+    if (error instanceof MailerServiceError) {
+      throw error;
+    }
+    throw new MailerServiceError("Email service is unavailable.", 502);
+  } finally {
+    clearTimeout(timeout);
+  }
+}

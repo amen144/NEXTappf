@@ -68,26 +68,65 @@ export const GetAllMusic= async (req: Request, res: Response) => {
   }
 
   try {
-    const songs = await prisma.audio.findMany({
-      where: { playlistEntries: { some: { userId: req.userId } } },
+    const playlistEntries = await prisma.audioUser.findMany({
+      where: { userId: req.userId },
+      orderBy: [{ addedAt: "asc" }, { audioId: "asc" }],
       select: {
-        id: true,
-        filename: true,
-        mimeType: true,
-        genre: true,
-        language: true,
-        createdAt: true,
-        coverMime: true, // tells the frontend whether a cover exists
+        addedAt: true,
+        audio: {
+          select: {
+            id: true,
+            filename: true,
+            mimeType: true,
+            genre: true,
+            language: true,
+            createdAt: true,
+            coverMime: true,
+          },
+        },
       },
-      orderBy: { createdAt: "desc" },
     });
 
-    res.json(songs);
+    res.json(
+      playlistEntries.map(({ audio, addedAt }) => ({
+        ...audio,
+        addedAt,
+      }))
+    );
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: "Failed to fetch songs" });
   }
 }
+
+export const RemoveMusicFromPlaylist = async (req: Request, res: Response) => {
+  if (!req.userId) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+
+  const audioId = Number(req.params.id);
+  if (!Number.isSafeInteger(audioId) || audioId <= 0) {
+    res.status(400).json({ error: "Invalid id" });
+    return;
+  }
+
+  try {
+    const result = await prisma.audioUser.deleteMany({
+      where: { userId: req.userId, audioId },
+    });
+    if (result.count === 0) {
+      res.status(404).json({ error: "Song not found in your playlist" });
+      return;
+    }
+
+    res.json({ removed: true });
+  } catch (error) {
+    console.error("Failed to remove song from playlist:", error);
+    res.status(500).json({ error: "Failed to remove song from playlist" });
+  }
+};
+
 export const GetCoverById= async (req: Request, res: Response) => {
   const audioId = parseInt(req.params.id, 10);
 

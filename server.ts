@@ -3,7 +3,12 @@ import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
 import { PrismaClient } from "@prisma/client";
-import { GetMusicById , GetAllMusic ,GetCoverById} from "./controllers/play-msc";
+import {
+  GetMusicById,
+  GetAllMusic,
+  GetCoverById,
+  RemoveMusicFromPlaylist,
+} from "./controllers/play-msc";
 import { importAudioFiles, scanAudioFiles } from "./controllers/music-import";
 import {
   cancelChunkedAudioUploads,
@@ -101,6 +106,7 @@ app.post("/api/audio/import/chunk", authMiddleware, receiveAudioChunk);
 app.post("/api/audio/import/scan-complete", authMiddleware, scanChunkedAudioFiles);
 app.post("/api/audio/import/import-complete", authMiddleware, importChunkedAudioFiles);
 app.post("/api/audio/import/cancel", authMiddleware, cancelChunkedAudioUploads);
+app.delete("/api/audio/:id", authMiddleware, RemoveMusicFromPlaylist);
 app.get("/api/audio/:id/cover",GetCoverById);
 app.get("/api/audio/:id",GetMusicById);
 app.get("/music-import", (_req, res) => {
