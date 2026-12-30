@@ -33,6 +33,7 @@ import {
   deleteNote as deletenote,
   updateNote as updatenote,
   getNoteById,
+  reorderNotes,
 } from "./controllers/noteCtrl";
 import { forgotPassword, resetPassword ,vrflogin,vrfsingnup } from "./controllers/authCtrl";
 
@@ -93,6 +94,7 @@ app.post("/share", authMiddleware, shareNote);
 
 app.post("/notes", addnote);
 app.post("/api/notes", addnote);
+app.put("/notes/reorder", authMiddleware, reorderNotes);
 app.get("/notes/:userID", getnote);
 app.delete("/notes/:id", deletenote);
 app.put("/notes/:id", updatenote);

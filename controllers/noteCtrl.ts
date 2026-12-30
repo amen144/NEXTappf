@@ -24,13 +24,78 @@ export const getNotes = async (req: Request, res: Response):Promise<any>=> {
         ],
       },
       include: { users: true },
+      orderBy: { id: "asc" },
     });
+
+    const noteOrders = await prisma.noteOrder.findMany({
+      where: { userId: Number(userID) },
+      select: { noteId: true, position: true },
+    });
+    const positions = new Map(noteOrders.map(({ noteId, position }) => [noteId, position]));
+    notes.sort(
+      (left, right) =>
+        (positions.get(left.id) ?? Number.MAX_SAFE_INTEGER) -
+          (positions.get(right.id) ?? Number.MAX_SAFE_INTEGER) ||
+        left.id - right.id
+    );
 
     return res.status(200).json(notes);
 
   } catch (error) {
     console.error(error);
     return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
+export const reorderNotes = async (req: Request, res: Response) => {
+  const userId = req.userId;
+  const noteIds = req.body?.noteIds;
+
+  if (
+    !Number.isSafeInteger(userId) ||
+    !userId ||
+    !Array.isArray(noteIds) ||
+    noteIds.some(
+      (noteId: unknown) => !Number.isSafeInteger(noteId) || Number(noteId) <= 0
+    ) ||
+    new Set(noteIds).size !== noteIds.length
+  ) {
+    return res.status(400).json({ error: "Invalid note order" });
+  }
+
+  try {
+    const accessibleNotes = await prisma.post.findMany({
+      where: {
+        OR: [
+          { userID: userId },
+          { sharedWith: { has: userId } },
+        ],
+      },
+      select: { id: true },
+    });
+    const accessibleIds = new Set(accessibleNotes.map(({ id }) => id));
+
+    if (
+      noteIds.length !== accessibleIds.size ||
+      noteIds.some((noteId: number) => !accessibleIds.has(noteId))
+    ) {
+      return res.status(400).json({ error: "Note order must include all your notes" });
+    }
+
+    await prisma.$transaction(
+      noteIds.map((noteId: number, position: number) =>
+        prisma.noteOrder.upsert({
+          where: { userId_noteId: { userId, noteId } },
+          update: { position },
+          create: { userId, noteId, position },
+        })
+      )
+    );
+
+    return res.status(200).json({ message: "Note order saved" });
+  } catch (error) {
+    console.error(error);
+    return res.status(500).json({ error: "Failed to save note order" });
   }
 };
 

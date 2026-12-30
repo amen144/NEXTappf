@@ -92,6 +92,7 @@ app.delete("/friends/:friendId", share_1.authMiddleware, share_1.removeFriend);
 app.post("/share", share_1.authMiddleware, share_1.shareNote);
 app.post("/notes", noteCtrl_1.addNote);
 app.post("/api/notes", noteCtrl_1.addNote);
+app.put("/notes/reorder", share_1.authMiddleware, noteCtrl_1.reorderNotes);
 app.get("/notes/:userID", noteCtrl_1.getNotes);
 app.delete("/notes/:id", noteCtrl_1.deleteNote);
 app.put("/notes/:id", noteCtrl_1.updateNote);

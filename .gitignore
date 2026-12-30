@@ -3,3 +3,7 @@ node_modules
 .env
 /music
 /generated/prisma
+/prisma
+/dist
+/prisma/schema.prisma
+prisma/schema.prisma

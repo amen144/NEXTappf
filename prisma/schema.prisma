@@ -19,6 +19,7 @@ model users {
   email               String      @unique
   password            String
   notes               post[]
+  noteOrders          NoteOrder[]
   playlistEntries     AudioUser[]
   friendIds           Int[]       @default([]) // Array of friend user IDs
   isVerified          Boolean     @default(false)
@@ -37,6 +38,18 @@ model post {
   userID     Int
   users      users  @relation(fields: [userID], references: [id], onDelete: Cascade)
   sharedWith Int[]  @default([]) // Array of user IDs this note is shared with
+  noteOrders NoteOrder[]
+}
+
+model NoteOrder {
+  userId   Int
+  noteId   Int
+  position Int
+  user     users @relation(fields: [userId], references: [id], onDelete: Cascade)
+  note     post  @relation(fields: [noteId], references: [id], onDelete: Cascade)
+
+  @@id([userId, noteId])
+  @@index([userId, position])
 }
 
 model Audio {
